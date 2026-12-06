@@ -263,7 +263,12 @@ SELECT
     s.latest_close_date
 FROM call_leads AS l
 LEFT JOIN stock_dim_data AS s ON s.ticker = l.ticker
-WHERE l.bid > 0 AND l.ask > 0
+-- call_leads holds every lead by construction, so do not drop rows for a missing bid:
+-- a bid of 0 (nobody bidding yet, common on deep out-of-the-money calls) is still a real
+-- lead and must stay visible. Keep requiring a positive ask, since that is the price a
+-- buyer would pay and the only quote side this view needs. The bid-derived figures for
+-- those rows are left NaN below.
+WHERE l.ask > 0
 """
 
     # Load call leads (every row in call_leads is a lead by construction).
@@ -279,7 +284,14 @@ WHERE l.bid > 0 AND l.ask > 0
         st.stop()
 
     # Derived metrics (all numeric, computed before any display formatting).
-    call_df['mid'] = (call_df['bid'] + call_df['ask']) / 2
+    # Not every row has a tradable two-sided quote: bid can be 0 when no buyer is in the
+    # book. For those rows (bid + ask) / 2 is not a price anyone could sell at (e.g. 0.225
+    # for a 0.00 / 0.45 quote), so mid is left NaN and every figure built on it
+    # (upfront_premium, raw_return, annualized_return, premium_pct_of_cost) becomes NaN
+    # too, which the formatters below render as "N/A". Rows with a real bid are unchanged:
+    # mid = (bid + ask) / 2.
+    has_bid = call_df['bid'] > 0
+    call_df['mid'] = np.where(has_bid, (call_df['bid'] + call_df['ask']) / 2, np.nan)
     call_df['upfront_premium'] = call_df['mid'] * 100
     call_df['days_to_expiry'] = (
         pd.to_datetime(call_df['exp_date']).dt.normalize()
