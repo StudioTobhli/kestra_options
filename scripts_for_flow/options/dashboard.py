@@ -265,9 +265,8 @@ FROM call_leads AS l
 LEFT JOIN stock_dim_data AS s ON s.ticker = l.ticker
 -- call_leads holds every lead by construction, so do not drop rows for a missing bid:
 -- a bid of 0 (nobody bidding yet, common on deep out-of-the-money calls) is still a real
--- lead and must stay visible. Keep requiring a positive ask, since that is the price a
--- buyer would pay and the only quote side this view needs. The bid-derived figures for
--- those rows are left NaN below.
+-- lead and must stay visible. Keep requiring a positive ask, since a zero ask means
+-- there is no quote at all. The bid-derived figures for those rows are left NaN below.
 WHERE l.ask > 0
 """
 
