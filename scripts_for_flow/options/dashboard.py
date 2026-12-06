@@ -304,10 +304,13 @@ WHERE l.bid > 0 AND l.ask > 0
         call_df['strike'] / call_df['avg_cost_basis'] - 1,
         np.nan
     )
-    position_cost = call_df['shares'] * call_df['avg_cost_basis']
-    call_df['premium_pct_of_position'] = np.where(
-        position_cost.notna() & (position_cost != 0),
-        call_df['upfront_premium'] / position_cost,
+    # One contract (upfront_premium = mid * 100) covers 100 shares, so compare it with the
+    # cost of those 100 shares, not the whole position: the figure then does not shrink
+    # when the user holds 200 or 300 shares.
+    covered_cost = 100 * call_df['avg_cost_basis']
+    call_df['premium_pct_of_cost'] = np.where(
+        covered_cost.notna() & (covered_cost != 0),
+        call_df['upfront_premium'] / covered_cost,
         np.nan
     )
 
@@ -419,7 +422,7 @@ WHERE l.bid > 0 AND l.ask > 0
 
         display_df = top_3_per_ticker.copy()
         for col in ['moneyness_pct', 'strike_pct_of_cost_basis', 'raw_return',
-                    'annualized_return', 'premium_pct_of_position']:
+                    'annualized_return', 'premium_pct_of_cost']:
             display_df[col] = display_df[col].apply(fmt_pct)
         for col in ['upfront_premium', 'mid', 'bid', 'ask', 'strike', 'current_price']:
             display_df[col] = display_df[col].apply(fmt_money)
@@ -431,7 +434,7 @@ WHERE l.bid > 0 AND l.ask > 0
         display_cols = ['ticker', 'shares', 'strike', 'current_price', 'moneyness_pct',
                         'strike_pct_of_cost_basis', 'exp_date', 'bid', 'ask', 'mid',
                         'upfront_premium', 'annualized_return', 'raw_return',
-                        'days_to_expiry', 'premium_pct_of_position', 'call_lead_ind']
+                        'days_to_expiry', 'premium_pct_of_cost', 'call_lead_ind']
         display_df = display_df[display_cols]
 
         st.subheader(f"Top 3 Options per Ticker ({len(display_df)} total)")
