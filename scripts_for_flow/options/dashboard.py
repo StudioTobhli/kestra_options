@@ -37,16 +37,57 @@ def get_db_engine():
     return create_engine(f'postgresql://root:root@{db_host}:5432/option_data')
 
 
-def render_put_dashboard():
-    st.title("📊 Put Option Candidates Dashboard")
-    st.markdown("---")
+def get_refresh_as_of_date(engine, table):
+    """Return the Los Angeles date of the data refresh for `table`, as a string like 'Nov 20, 2026'.
 
-    # Read put_candidate tickers and put_candidate options data from postgres
+    Rows within one ingest differ by up to an hour, so take MIN(as_of_date) -- the start of
+    the ingest -- and convert the stored UTC timestamp to Los Angeles time. Returns 'N/A'
+    if there is no data or the query fails.
+    """
+    try:
+        df = pd.read_sql_query(f"SELECT MIN(as_of_date) AS as_of FROM {table}", engine)
+        if df is None or len(df) == 0:
+            return "N/A"
+        ts = df['as_of'].iloc[0]
+        if ts is None or pd.isna(ts):
+            return "N/A"
+        la = pd.Timestamp(ts).tz_localize('UTC').tz_convert('America/Los_Angeles')
+        return f"{la.strftime('%b')} {la.day}, {la.year}"
+    except Exception:
+        return "N/A"
+
+
+def render_header(title, as_of_str):
+    """Page title on the left, 'As of Date' block on the far right of the same header row.
+
+    The header is a flex row: the title takes the remaining space and wraps if needed, while
+    the date block is content-sized ('flex: 0 0 auto') with 'white-space: nowrap' on both the
+    label and the date, so the date stays on one line at any width and never overflows the
+    right edge of the page content.
+    """
+    st.markdown(
+        f"""
+        <div style="display:flex;align-items:flex-start;justify-content:space-between;
+                    gap:1rem;margin:0 0 1rem 0;">
+            <h1 style="margin:0;font-size:2.5rem;line-height:1.2;font-weight:600;">{title}</h1>
+            <div style="flex:0 0 auto;text-align:right;">
+                <div style="font-size:0.8rem;line-height:1.6;opacity:0.6;white-space:nowrap;">As of Date</div>
+                <div style="font-size:1.4rem;font-weight:600;line-height:1.3;white-space:nowrap;">{as_of_str}</div>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True
+    )
+
+
+def render_put_dashboard():
     # Create postgres connection
     db_host = os.getenv('DATABASE_HOST', 'pgdatabase')
     # db_host = os.getenv('DATABASE_HOST', 'localhost'
     print(f"Connecting to database at {db_host}...")
     engine = create_engine(f'postgresql://root:root@{db_host}:5432/option_data')
+    render_header("📊 Put Option Candidates Dashboard", get_refresh_as_of_date(engine, 'put_option_data'))
+    st.markdown("---")
 
     put_option_qry = """
 SELECT *
@@ -242,7 +283,8 @@ SELECT *
 
 
 def render_call_dashboard():
-    st.title("📞 Call Option Candidates Dashboard")
+    engine = get_db_engine()
+    render_header("📞 Call Option Candidates Dashboard", get_refresh_as_of_date(engine, 'call_option_data'))
 
     CALL_LEADS_SQL = """
 SELECT
@@ -272,7 +314,6 @@ WHERE l.ask > 0
 
     # Load call leads (every row in call_leads is a lead by construction).
     try:
-        engine = get_db_engine()
         call_df = pd.read_sql_query(text(CALL_LEADS_SQL), con=engine)
     except Exception as e:
         st.error(f"Error loading call data: {e}")
@@ -435,14 +476,14 @@ WHERE l.ask > 0
         for col in ['moneyness_pct', 'strike_pct_of_cost_basis', 'raw_return',
                     'annualized_return', 'premium_pct_of_cost']:
             display_df[col] = display_df[col].apply(fmt_pct)
-        for col in ['upfront_premium', 'mid', 'bid', 'ask', 'strike', 'current_price']:
+        for col in ['upfront_premium', 'mid', 'bid', 'ask', 'strike', 'avg_cost_basis', 'current_price']:
             display_df[col] = display_df[col].apply(fmt_money)
         display_df['exp_date'] = pd.to_datetime(display_df['exp_date']).dt.strftime('%Y-%m-%d')
         display_df['days_to_expiry'] = display_df['days_to_expiry'].apply(
             lambda x: "N/A" if pd.isna(x) else int(x)
         )
 
-        display_cols = ['ticker', 'shares', 'strike', 'current_price', 'moneyness_pct',
+        display_cols = ['ticker', 'shares', 'strike', 'avg_cost_basis', 'current_price', 'moneyness_pct',
                         'strike_pct_of_cost_basis', 'exp_date', 'bid', 'ask', 'mid',
                         'upfront_premium', 'annualized_return', 'raw_return',
                         'days_to_expiry', 'premium_pct_of_cost', 'call_lead_ind']
