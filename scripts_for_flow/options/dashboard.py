@@ -308,7 +308,7 @@ LEFT JOIN stock_dim_data AS s ON s.ticker = l.ticker
 -- call_leads holds every lead by construction, so do not drop rows for a missing bid:
 -- a bid of 0 (nobody bidding yet, common on deep out-of-the-money calls) is still a real
 -- lead and must stay visible. Keep requiring a positive ask, since a zero ask means
--- there is no quote at all. The bid-derived figures for those rows are left NaN below.
+-- there is no quote at all. For bid = 0 rows mid is left NaN below, but upfront_premium (and the returns built on it) is estimated from the ask quartile.
 WHERE l.ask > 0
 """
 
@@ -324,15 +324,23 @@ WHERE l.ask > 0
         st.stop()
 
     # Derived metrics (all numeric, computed before any display formatting).
-    # Not every row has a tradable two-sided quote: bid can be 0 when no buyer is in the
-    # book. For those rows (bid + ask) / 2 is not a price anyone could sell at (e.g. 0.225
-    # for a 0.00 / 0.45 quote), so mid is left NaN and every figure built on it
-    # (upfront_premium, raw_return, annualized_return, premium_pct_of_cost) becomes NaN
-    # too, which the formatters below render as "N/A". Rows with a real bid are unchanged:
-    # mid = (bid + ask) / 2.
+    # Not every row has a tradable two-sided quote: bid can be 0 (or be missing) when
+    # no buyer is in the book, so mid = (bid + ask) / 2 is not a price anyone could sell
+    # at (e.g. 0.225 for a 0.00 / 0.45 quote). For those rows mid is left NaN (never a
+    # quartile estimate) and upfront_premium is instead estimated from the ask alone:
+    # the first quartile of the ask in whole cents, floor(round(ask * 100) / 4) cents per
+    # share (e.g. 0.50 -> 12 cents per share), times 100 shares. Rows with a real bid are
+    # unchanged: mid = (bid + ask) / 2, upfront_premium = mid * 100. If the ask is NaN or
+    # not positive for a row with no bid, upfront_premium stays NaN. raw_return,
+    # annualized_return and premium_pct_of_cost all flow from upfront_premium, so they
+    # follow the same rule, and are rendered as "N/A" when it is NaN.
     has_bid = call_df['bid'] > 0
     call_df['mid'] = np.where(has_bid, (call_df['bid'] + call_df['ask']) / 2, np.nan)
-    call_df['upfront_premium'] = call_df['mid'] * 100
+    ask_ok = call_df['ask'].notna() & (call_df['ask'] > 0)
+    quarter_cents = np.floor(np.round(call_df['ask'] * 100) / 4)
+    upfront_from_ask = (quarter_cents / 100.0) * 100.0
+    upfront_from_ask = np.where(ask_ok, upfront_from_ask, np.nan)
+    call_df['upfront_premium'] = np.where(has_bid, call_df['mid'] * 100, upfront_from_ask)
     call_df['days_to_expiry'] = (
         pd.to_datetime(call_df['exp_date']).dt.normalize()
         - pd.Timestamp.today().normalize()
@@ -473,7 +481,7 @@ WHERE l.ask > 0
             return "N/A" if pd.isna(x) else f"${x:,.2f}"
 
         display_df = top_3_per_ticker.copy()
-        for col in ['moneyness_pct', 'strike_pct_of_cost_basis', 'raw_return',
+        for col in ['strike_pct_of_cost_basis', 'raw_return',
                     'annualized_return', 'premium_pct_of_cost']:
             display_df[col] = display_df[col].apply(fmt_pct)
         for col in ['upfront_premium', 'mid', 'bid', 'ask', 'strike', 'avg_cost_basis', 'current_price']:
@@ -483,7 +491,7 @@ WHERE l.ask > 0
             lambda x: "N/A" if pd.isna(x) else int(x)
         )
 
-        display_cols = ['ticker', 'shares', 'strike', 'avg_cost_basis', 'current_price', 'moneyness_pct',
+        display_cols = ['ticker', 'shares', 'strike', 'avg_cost_basis', 'current_price',
                         'strike_pct_of_cost_basis', 'exp_date', 'bid', 'ask', 'mid',
                         'upfront_premium', 'annualized_return', 'raw_return',
                         'days_to_expiry', 'premium_pct_of_cost', 'call_lead_ind']
@@ -499,7 +507,7 @@ WHERE l.ask > 0
         # Download button (unformatted numeric frame)
         st.download_button(
             label="📥 Download CSV",
-            data=filtered_df.to_csv(index=False),
+            data=filtered_df.drop(columns=['moneyness_pct']).to_csv(index=False),
             file_name="call_candidate_prices.csv",
             mime="text/csv"
         )
