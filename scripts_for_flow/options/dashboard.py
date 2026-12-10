@@ -299,16 +299,31 @@ SELECT
     l.ask,
     l.exp_date,
     l.call_lead_ind,
-    s.current_price,
+    l.current_price,
     s.week_52_high,
     s.week_52_low,
-    s.latest_close_date
+    s.latest_close_date,
+    l.mid,
+    l.upfront_premium,
+    l.days_to_expiry,
+    l.money_aside,
+    l.raw_return,
+    l.annualized_return,
+    l.moneyness_pct,
+    l.strike_pct_of_cost_basis,
+    l.premium_pct_of_cost
 FROM call_leads AS l
 LEFT JOIN stock_dim_data AS s ON s.ticker = l.ticker
 -- call_leads holds every lead by construction, so do not drop rows for a missing bid:
 -- a bid of 0 (nobody bidding yet, common on deep out-of-the-money calls) is still a real
 -- lead and must stay visible. Keep requiring a positive ask, since a zero ask means
--- there is no quote at all. For bid = 0 rows mid is left NaN below, but upfront_premium (and the returns built on it) is estimated from the ask quartile.
+-- there is no quote at all. The calculated columns (mid, upfront_premium,
+-- days_to_expiry, money_aside, raw_return, annualized_return, moneyness_pct,
+-- strike_pct_of_cost_basis, premium_pct_of_cost) are computed and stored by
+-- call_leads.py; for bid = 0 rows mid is NaN there and upfront_premium (and the
+-- returns built on it) is estimated from the ask quartile.
+-- stock_dim_data is joined only for the Candidate Summary columns the page does not
+-- store in call_leads: week_52_high, week_52_low and latest_close_date.
 WHERE l.ask > 0
 """
 
@@ -323,56 +338,10 @@ WHERE l.ask > 0
         st.warning("No call candidates found matching the criteria.")
         st.stop()
 
-    # Derived metrics (all numeric, computed before any display formatting).
-    # Not every row has a tradable two-sided quote: bid can be 0 (or be missing) when
-    # no buyer is in the book, so mid = (bid + ask) / 2 is not a price anyone could sell
-    # at (e.g. 0.225 for a 0.00 / 0.45 quote). For those rows mid is left NaN (never a
-    # quartile estimate) and upfront_premium is instead estimated from the ask alone:
-    # the first quartile of the ask in whole cents, floor(round(ask * 100) / 4) cents per
-    # share (e.g. 0.50 -> 12 cents per share), times 100 shares. Rows with a real bid are
-    # unchanged: mid = (bid + ask) / 2, upfront_premium = mid * 100. If the ask is NaN or
-    # not positive for a row with no bid, upfront_premium stays NaN. raw_return,
-    # annualized_return and premium_pct_of_cost all flow from upfront_premium, so they
-    # follow the same rule, and are rendered as "N/A" when it is NaN.
-    has_bid = call_df['bid'] > 0
-    call_df['mid'] = np.where(has_bid, (call_df['bid'] + call_df['ask']) / 2, np.nan)
-    ask_ok = call_df['ask'].notna() & (call_df['ask'] > 0)
-    quarter_cents = np.floor(np.round(call_df['ask'] * 100) / 4)
-    upfront_from_ask = (quarter_cents / 100.0) * 100.0
-    upfront_from_ask = np.where(ask_ok, upfront_from_ask, np.nan)
-    call_df['upfront_premium'] = np.where(has_bid, call_df['mid'] * 100, upfront_from_ask)
-    call_df['days_to_expiry'] = (
-        pd.to_datetime(call_df['exp_date']).dt.normalize()
-        - pd.Timestamp.today().normalize()
-    ).dt.days
-    call_df['money_aside'] = call_df['strike'] * 100
-    call_df['raw_return'] = call_df['upfront_premium'] / call_df['money_aside']
-    # Guard: never divide by zero (or negative) days to expiry.
-    call_df['annualized_return'] = np.where(
-        call_df['days_to_expiry'] > 0,
-        call_df['raw_return'] * 365 / call_df['days_to_expiry'],
-        np.nan
-    )
-    # Guard: a missing or non-positive current_price gives NaN, never inf.
-    call_df['moneyness_pct'] = np.where(
-        call_df['current_price'].notna() & (call_df['current_price'] > 0),
-        call_df['strike'] / call_df['current_price'] - 1,
-        np.nan
-    )
-    call_df['strike_pct_of_cost_basis'] = np.where(
-        call_df['avg_cost_basis'].notna() & (call_df['avg_cost_basis'] != 0),
-        call_df['strike'] / call_df['avg_cost_basis'] - 1,
-        np.nan
-    )
-    # One contract (upfront_premium = mid * 100) covers 100 shares, so compare it with the
-    # cost of those 100 shares, not the whole position: the figure then does not shrink
-    # when the user holds 200 or 300 shares.
-    covered_cost = 100 * call_df['avg_cost_basis']
-    call_df['premium_pct_of_cost'] = np.where(
-        covered_cost.notna() & (covered_cost != 0),
-        call_df['upfront_premium'] / covered_cost,
-        np.nan
-    )
+    # All calculated columns (mid, upfront_premium, days_to_expiry, money_aside,
+    # raw_return, annualized_return, moneyness_pct, strike_pct_of_cost_basis and
+    # premium_pct_of_cost) are computed and stored by call_leads.py; this page only
+    # reads them.
 
     # Summary metrics (computed over the loaded frame, same basis as the put dashboard).
     avg_ann_return = call_df['annualized_return'].mean()
