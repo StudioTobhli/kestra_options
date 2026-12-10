@@ -192,7 +192,7 @@ SELECT *
             .head(3)
             .reset_index(drop=True)
         )[['ticker', 'put_candidate_ind', 'strike', 'current_price', 'price_strike_discount', 'exp_date',
-           'bid', 'ask', 'mid', 'upfront_premium', 'annualized_return', 'raw_return']]
+           'bid', 'ask', 'mid', 'upfront_premium', 'money_aside', 'annualized_return', 'raw_return']]
 
         # Display results
         st.subheader(f"Top 3 Options per Ticker ({len(top_3_per_ticker)} total)")
