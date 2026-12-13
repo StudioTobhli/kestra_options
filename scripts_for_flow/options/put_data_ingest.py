@@ -2,7 +2,7 @@ import pandas as pd
 import os
 import yfinance as yf
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from time import time
 import pytz
 # Use SQLAlchemy to create a connection to postgres
@@ -13,6 +13,9 @@ from sqlalchemy.types import DateTime
 from sqlalchemy.types import VARCHAR
 
 os.getcwd()
+
+# Keep every expiration whose date is at most this many days after today (Los Angeles time). Day 45 is included.
+MAX_DAYS_TO_EXPIRY = 45
 
 PUT_CANDIDATES_CSV_PATH = os.environ.get('PUT_CANDIDATES_CSV_PATH', '/app/src_files/put_candidates.csv')
 put_candidate_df = pd.read_csv(PUT_CANDIDATES_CSV_PATH, encoding='utf-8-sig')
@@ -47,13 +50,6 @@ curr_ticker = yf.Ticker(curr_ticker_str)
 # returns a tuple of expiration dates for the given ticker
 exp_dates = curr_ticker.options
 
-
-
-# create a tuple with just the first two items in expiration date tuple for testing
-# We will loop through the entire thing if this works
-# delete this later so we have the rest of the tuple
-exp_dates = exp_dates[0:3]
-
 curr_exp_dt = exp_dates[0]
 
 option_chain_curr = curr_ticker.option_chain(curr_exp_dt)
@@ -71,6 +67,11 @@ put_data_df['ticker'] = pd.Series()
 print("Current put_data_df length: {}".format(len(put_data_df)))
 
 
+# Today's date in Los Angeles (the script works in LA time, same conversion as as_of_date)
+los_angeles_today = datetime.utcnow().replace(tzinfo=pytz.utc).astimezone(pytz.timezone('America/Los_Angeles')).date()
+max_exp_date = los_angeles_today + timedelta(days=MAX_DAYS_TO_EXPIRY)
+
+
 # Iterate through the tickers in put candidates
 for index, row in put_candidate_df.iterrows():  
     curr_ticker_str = put_candidate_df.iloc[index,0]
@@ -80,8 +81,8 @@ for index, row in put_candidate_df.iterrows():
     
     # returns a tuple of expiration dates for the given ticker
     exp_dates = curr_ticker.options
-    # delete this later so we have the rest of the tuple
-    exp_dates = exp_dates[0:3]
+    # Keep every expiration whose date is at most MAX_DAYS_TO_EXPIRY days after today (Los Angeles time)
+    exp_dates = [e for e in exp_dates if datetime.strptime(e, "%Y-%m-%d").date() <= max_exp_date]
 
     # For each expiration, add to the main dataframe
     for i in exp_dates:
