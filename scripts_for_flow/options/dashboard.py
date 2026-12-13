@@ -583,7 +583,8 @@ def render_spreads_dashboard():
 
     st.caption(
         "Each spread sells the short (higher) strike put and buys the long (lower) strike put. "
-        "Prices are mid-prices, so a real fill may collect less. "
+        "The premium and returns use mid-prices; the Bid/Ask columns assume selling the short put at its bid "
+        "and buying the long put at its ask, and the table is ranked by the Bid/Ask monthly return. "
         "money_aside is the strike gap x 100 and is shown as the maximum loss."
     )
 
@@ -616,8 +617,7 @@ def render_spreads_dashboard():
     # Sidebar filters
     st.sidebar.header("Filters")
 
-    # Default min is 1, not 7: most tickers have no expiration 7+ days out and would
-    # silently vanish from the table.
+    # Default min is 1 so the shortest-dated spreads are visible out of the box.
     min_days = st.sidebar.slider(
         "Min Days to Expiry",
         min_value=1,
@@ -682,11 +682,12 @@ def render_spreads_dashboard():
     if len(filtered_df) == 0:
         st.warning("No put credit spreads found matching the filters.")
     else:
-        # Top 3 per ticker by numeric monthly_return. The whole table is ordered
-        # by monthly_return, highest first, across ALL tickers (not grouped by
-        # ticker); ties are broken by ticker, then short_strike, then long_strike,
-        # so the order is stable between page loads.
-        sort_by = ['monthly_return', 'ticker', 'short_strike', 'long_strike']
+        # Top 3 per ticker by numeric monthly_return_bid_ask (the cautious
+        # figure: short leg sold at its bid, long leg bought at its ask).
+        # The whole table is ordered by it, highest first, across ALL tickers
+        # (not grouped by ticker); ties are broken by ticker, then short_strike,
+        # then long_strike, so the order is stable between page loads.
+        sort_by = ['monthly_return_bid_ask', 'ticker', 'short_strike', 'long_strike']
         sort_asc = [False, True, True, True]
         top_3_per_ticker = (
             filtered_df
@@ -697,7 +698,8 @@ def render_spreads_dashboard():
         )
 
         display_cols = ['ticker', 'long_strike', 'short_strike', 'current_price', 'exp_date',
-                        'upfront_premium', 'money_aside', 'monthly_return', 'raw_return',
+                        'upfront_premium', 'premium_bid_ask', 'money_aside',
+                        'monthly_return', 'monthly_return_bid_ask', 'raw_return',
                         'long_bid', 'long_ask', 'long_mid', 'short_bid', 'short_ask', 'short_mid']
 
         dollar_cols = {
@@ -705,6 +707,7 @@ def render_spreads_dashboard():
             'short_strike': "Short Strike",
             'current_price': "Current Price",
             'upfront_premium': "Upfront Premium",
+            'premium_bid_ask': "Premium (Bid/Ask)",
             'money_aside': "Money Aside (Max Loss)",
             'long_bid': "Long Bid",
             'long_ask': "Long Ask",
@@ -718,6 +721,8 @@ def render_spreads_dashboard():
             for col, label in dollar_cols.items()
         }
         column_config['monthly_return'] = st.column_config.NumberColumn("Monthly Return", format="percent")
+        column_config['monthly_return_bid_ask'] = st.column_config.NumberColumn(
+            "Monthly Return (Bid/Ask)", format="percent")
         column_config['raw_return'] = st.column_config.NumberColumn("Raw Return", format="percent")
         column_config['exp_date'] = st.column_config.DateColumn("Exp Date")
 

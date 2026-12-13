@@ -33,9 +33,11 @@ COLUMNS = [
     'long_strike',
     'short_strike',
     'upfront_premium',
+    'premium_bid_ask',
     'money_aside',
     'raw_return',
     'monthly_return',
+    'monthly_return_bid_ask',
     'long_bid',
     'long_ask',
     'long_mid',
@@ -56,9 +58,11 @@ _COLUMN_DTYPES = {
     'long_strike': 'float64',
     'short_strike': 'float64',
     'upfront_premium': 'float64',
+    'premium_bid_ask': 'float64',
     'money_aside': 'float64',
     'raw_return': 'float64',
     'monthly_return': 'float64',
+    'monthly_return_bid_ask': 'float64',
     'long_bid': 'float64',
     'long_ask': 'float64',
     'long_mid': 'float64',
@@ -124,6 +128,10 @@ def build_put_spreads(put_options: pd.DataFrame) -> pd.DataFrame:
     # only by floating point error) must round to 0.0 and be dropped, and a
     # credit equal to the width must compare as 200.0 < 200.0 == False
     spreads['upfront_premium'] = ((spreads['short_mid'] - spreads['long_mid']) * 100).round(2)
+    # Cautious figure: selling the short put at its bid and buying the long
+    # put at its ask. Often negative -- those rows are KEPT (the filter below
+    # is on the mid-based upfront_premium and does not change).
+    spreads['premium_bid_ask'] = ((spreads['short_bid'] - spreads['long_ask']) * 100).round(2)
     spreads['money_aside'] = ((spreads['short_strike'] - spreads['long_strike']) * 100).round(2)
     spreads = spreads[
         (spreads['upfront_premium'] > 0) & (spreads['upfront_premium'] < spreads['money_aside'])
@@ -134,6 +142,11 @@ def build_put_spreads(put_options: pd.DataFrame) -> pd.DataFrame:
     # Safe divisions: money_aside > 0 and days_til_strike >= 1 by construction
     spreads['raw_return'] = spreads['upfront_premium'] / spreads['money_aside']
     spreads['monthly_return'] = spreads['raw_return'] * 30 / spreads['days_til_strike']
+    # Bid/ask version of the monthly return; negative when the spread would
+    # lose money filled at the quotes (sell the bid, buy the ask)
+    spreads['monthly_return_bid_ask'] = (
+        spreads['premium_bid_ask'] / spreads['money_aside'] * 30 / spreads['days_til_strike']
+    )
 
     # as_of_date, days_til_strike, current_price, put_candidate_ind and
     # price_strike_discount all come from the short leg's row, so they vary
@@ -167,9 +180,11 @@ def main():
         'long_strike': Float(),
         'short_strike': Float(),
         'upfront_premium': Float(),
+        'premium_bid_ask': Float(),
         'money_aside': Float(),
         'raw_return': Float(),
         'monthly_return': Float(),
+        'monthly_return_bid_ask': Float(),
         'long_bid': Float(),
         'long_ask': Float(),
         'long_mid': Float(),
