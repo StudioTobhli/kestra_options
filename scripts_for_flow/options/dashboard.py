@@ -137,12 +137,10 @@ SELECT *
     # Main results table
     st.subheader("🎯 Put Candidate Prices")
     if len(put_candidate_prices) > 0:
-        # Format the dataframe for display
+        # Keep the values numeric here so the filters and the top-3 ranking
+        # run on the numbers; display text is applied below, on the rows
+        # that are actually shown.
         display_df = put_candidate_prices.copy()
-        display_df['annualized_return'] = display_df['annualized_return'].apply(lambda x: f"{x:.2%}")
-        display_df['raw_return'] = display_df['raw_return'].apply(lambda x: f"{x:.2%}")
-        display_df['upfront_premium'] = display_df['upfront_premium'].apply(lambda x: f"${x:,.2f}")
-        display_df['money_aside'] = display_df['money_aside'].apply(lambda x: f"${x:,.2f}")
 
 
         # Sidebar filters
@@ -188,17 +186,23 @@ SELECT *
             (display_df['price_strike_discount'] <= max_discount / 100.0)
         ].reset_index(drop=True)
 
-        filtered_df['price_strike_discount'] = filtered_df['price_strike_discount'].apply(lambda x: f"{x:.2%}")
-
-        # Get top 3 per ticker by annualized_return
+        # Get top 3 per ticker by annualized_return, ranked on the number
+        # (highest annualized_return first across all tickers)
         top_3_per_ticker = (
             filtered_df
             .sort_values('annualized_return', ascending=False)
-            .groupby('ticker')
+            .groupby('ticker', sort=False)
             .head(3)
             .reset_index(drop=True)
         )[['ticker', 'put_candidate_ind', 'strike', 'current_price', 'price_strike_discount', 'exp_date',
            'bid', 'ask', 'mid', 'upfront_premium', 'money_aside', 'annualized_return', 'raw_return']]
+
+        # Format the dataframe for display
+        top_3_per_ticker['annualized_return'] = top_3_per_ticker['annualized_return'].apply(lambda x: f"{x:.2%}")
+        top_3_per_ticker['raw_return'] = top_3_per_ticker['raw_return'].apply(lambda x: f"{x:.2%}")
+        top_3_per_ticker['upfront_premium'] = top_3_per_ticker['upfront_premium'].apply(lambda x: f"${x:,.2f}")
+        top_3_per_ticker['money_aside'] = top_3_per_ticker['money_aside'].apply(lambda x: f"${x:,.2f}")
+        top_3_per_ticker['price_strike_discount'] = top_3_per_ticker['price_strike_discount'].apply(lambda x: f"{x:.2%}")
 
         # Display results
         st.subheader(f"Top 3 Options per Ticker ({len(top_3_per_ticker)} total)")
