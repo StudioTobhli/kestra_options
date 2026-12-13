@@ -30,6 +30,10 @@ from put_leads import main
 # slider on the Spreads page.
 DEFAULT_MAX_MONEY_ASIDE = 1000
 
+# Default for the "Min Days to Expiry" slider on the Spreads page. Monthly returns on
+# shorter trades are scaled up so much that they would crowd out everything else.
+DEFAULT_SPREAD_MIN_DAYS = 21
+
 st.set_page_config(
     page_title="Put Option Candidates",
     page_icon="📊",
@@ -621,12 +625,11 @@ def render_spreads_dashboard():
     # Sidebar filters
     st.sidebar.header("Filters")
 
-    # Default min is 1 so the shortest-dated spreads are visible out of the box.
     min_days = st.sidebar.slider(
         "Min Days to Expiry",
         min_value=1,
         max_value=365,
-        value=1,
+        value=DEFAULT_SPREAD_MIN_DAYS,
         step=1,
         key="spread_min_days"
     )
