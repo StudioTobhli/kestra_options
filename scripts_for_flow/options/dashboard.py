@@ -2,8 +2,10 @@
 Streamlit Dashboard for Put and Call Candidate Prices
 
 Use the "Dashboard" radio at the top to switch between the Put dashboard
-(unchanged legacy layout) and the Call dashboard (reads call_leads joined
-with stock_dim_data, plus stock_hist_data for the price history chart).
+(unchanged legacy layout), the Call dashboard (reads call_leads joined
+with stock_dim_data, plus stock_hist_data for the price history chart),
+and the Spreads dashboard (reads put_spread_options, put credit spreads
+computed by put_spread_leads.py).
 
 Run with: streamlit run dashboard.py
 Or via Docker: docker-compose up streamlit-dashboard
@@ -23,6 +25,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 # Import the main function from put_leads
 from put_leads import main
+
+# The user's maximum loss per spread; default for the "Max Money Aside ($)"
+# slider on the Spreads page.
+DEFAULT_MAX_MONEY_ASIDE = 1000
 
 st.set_page_config(
     page_title="Put Option Candidates",
@@ -559,8 +565,184 @@ WHERE l.ask > 0
     )
 
 
-selected = st.radio("Dashboard", ["Put", "Call"], horizontal=True, key="dashboard_selector")
+def render_spreads_dashboard():
+    engine = get_db_engine()
+    render_header("📐 Put Credit Spreads Dashboard", get_refresh_as_of_date(engine, 'put_option_data'))
+
+    # The table is created by the put_spread_leads task in the Kestra flow
+    # ingestion_deploy on its first run.
+    try:
+        spread_df = pd.read_sql_query("SELECT * FROM put_spread_options", engine)
+    except Exception as e:
+        st.error(f"Error loading put credit spreads: {e}. Run the put_spread_leads task in the ingestion_deploy Kestra flow first.")
+        st.stop()
+
+    if spread_df.empty:
+        st.warning("No put credit spreads found. Run the put_spread_leads task in the ingestion_deploy Kestra flow first.")
+        st.stop()
+
+    st.caption(
+        "Each spread sells the short (higher) strike put and buys the long (lower) strike put. "
+        "Prices are mid-prices, so a real fill may collect less. "
+        "money_aside is the strike gap x 100 and is shown as the maximum loss."
+    )
+
+    st.markdown("---")
+
+    # Summary metrics over the loaded rows.
+    med_monthly_return = spread_df['monthly_return'].median()
+    med_upfront_premium = spread_df['upfront_premium'].median()
+
+    col1, col2, col3, col4 = st.columns(4)
+    with col1:
+        st.metric("Total Tickers", spread_df['ticker'].nunique())
+    with col2:
+        st.metric("Total Spreads", len(spread_df))
+    with col3:
+        if pd.isna(med_monthly_return):
+            st.metric("Median Monthly Return", "N/A")
+        else:
+            st.metric("Median Monthly Return", f"{med_monthly_return:.1%}")
+    with col4:
+        if pd.isna(med_upfront_premium):
+            st.metric("Median Upfront Premium", "N/A")
+        else:
+            st.metric("Median Upfront Premium", f"${med_upfront_premium:,.2f}")
+
+    st.markdown("---")
+
+    st.subheader("Put Credit Spreads")
+
+    # Sidebar filters
+    st.sidebar.header("Filters")
+
+    # Default min is 1, not 7: most tickers have no expiration 7+ days out and would
+    # silently vanish from the table.
+    min_days = st.sidebar.slider(
+        "Min Days to Expiry",
+        min_value=1,
+        max_value=365,
+        value=1,
+        step=1,
+        key="spread_min_days"
+    )
+    max_days = st.sidebar.slider(
+        "Max Days to Expiry",
+        min_value=1,
+        max_value=365,
+        value=365,
+        step=1,
+        key="spread_max_days"
+    )
+    max_days = max(max_days, min_days)
+
+    # price_strike_discount is stored as a decimal (0.10 = 10%); it is the SHORT
+    # strike's discount from the current price.
+    min_discount = st.sidebar.slider(
+        "Min Short Strike Discount (%)",
+        min_value=0.0,
+        max_value=100.0,
+        value=10.0,
+        step=0.5,
+        key="spread_min_discount"
+    )
+
+    # Size the slider to the data, rounded up to a multiple of 50. The user's
+    # maximum loss per spread is DEFAULT_MAX_MONEY_ASIDE, so default to that --
+    # or to the top of the range when the data maximum is below it, so the
+    # table is not empty on load.
+    money_aside_top = max(50, int(np.ceil(spread_df['money_aside'].max() / 50) * 50))
+    max_money_aside = st.sidebar.slider(
+        "Max Money Aside ($)",
+        min_value=0,
+        max_value=money_aside_top,
+        value=min(DEFAULT_MAX_MONEY_ASIDE, money_aside_top),
+        step=50,
+        key="spread_max_money_aside"
+    )
+
+    ticker_options = sorted(spread_df['ticker'].dropna().unique().tolist())
+    selected_tickers = st.sidebar.multiselect(
+        "Tickers",
+        ticker_options,
+        default=[],
+        key="spread_tickers"
+    )
+
+    # Filter on the numeric frame only; formatting happens in column_config at display time
+    # so clicking a header still sorts on the real values.
+    filtered_df = spread_df[
+        (spread_df['days_til_strike'] >= min_days) &
+        (spread_df['days_til_strike'] <= max_days) &
+        (spread_df['price_strike_discount'] >= min_discount / 100.0) &
+        (spread_df['money_aside'] <= max_money_aside) &
+        ((len(selected_tickers) == 0) | spread_df['ticker'].isin(selected_tickers))
+    ].reset_index(drop=True)
+
+    if len(filtered_df) == 0:
+        st.warning("No put credit spreads found matching the filters.")
+    else:
+        # Top 3 per ticker by numeric monthly_return. The whole table is ordered
+        # by monthly_return, highest first, across ALL tickers (not grouped by
+        # ticker); ties are broken by ticker, then short_strike, then long_strike,
+        # so the order is stable between page loads.
+        sort_by = ['monthly_return', 'ticker', 'short_strike', 'long_strike']
+        sort_asc = [False, True, True, True]
+        top_3_per_ticker = (
+            filtered_df
+            .sort_values(sort_by, ascending=sort_asc)
+            .groupby('ticker')
+            .head(3)
+            .reset_index(drop=True)
+        )
+
+        display_cols = ['ticker', 'long_strike', 'short_strike', 'current_price', 'exp_date',
+                        'upfront_premium', 'money_aside', 'monthly_return', 'raw_return',
+                        'long_bid', 'long_ask', 'long_mid', 'short_bid', 'short_ask', 'short_mid']
+
+        dollar_cols = {
+            'long_strike': "Long Strike",
+            'short_strike': "Short Strike",
+            'current_price': "Current Price",
+            'upfront_premium': "Upfront Premium",
+            'money_aside': "Money Aside (Max Loss)",
+            'long_bid': "Long Bid",
+            'long_ask': "Long Ask",
+            'long_mid': "Long Mid",
+            'short_bid': "Short Bid",
+            'short_ask': "Short Ask",
+            'short_mid': "Short Mid",
+        }
+        column_config = {
+            col: st.column_config.NumberColumn(label, format="dollar")
+            for col, label in dollar_cols.items()
+        }
+        column_config['monthly_return'] = st.column_config.NumberColumn("Monthly Return", format="percent")
+        column_config['raw_return'] = st.column_config.NumberColumn("Raw Return", format="percent")
+        column_config['exp_date'] = st.column_config.DateColumn("Exp Date")
+
+        st.dataframe(
+            top_3_per_ticker[display_cols],
+            column_config=column_config,
+            use_container_width=True,
+            hide_index=True
+        )
+
+        # Download all filtered rows (not only the top 3), in the same order
+        # as the table, unformatted and numeric.
+        csv_df = filtered_df.sort_values(sort_by, ascending=sort_asc).reset_index(drop=True)
+        st.download_button(
+            label="📥 Download CSV",
+            data=csv_df.to_csv(index=False),
+            file_name="put_credit_spreads.csv",
+            mime="text/csv"
+        )
+
+
+selected = st.radio("Dashboard", ["Put", "Call", "Spreads"], horizontal=True, key="dashboard_selector")
 if selected == "Put":
     render_put_dashboard()
-else:
+elif selected == "Call":
     render_call_dashboard()
+else:
+    render_spreads_dashboard()
